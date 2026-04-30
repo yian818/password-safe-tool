@@ -13,9 +13,11 @@
       <div class="container">
         <div class="header-content">
           <h1>🔐 本地密码管理器</h1>
-          <button class="btn btn-primary" @click="openAddModal">
-            ➕ 添加密码
-          </button>
+          <div class="header-actions">
+            <button class="btn btn-primary" @click="openAddModal">
+              ➕ 添加密码
+            </button>
+          </div>
         </div>
       </div>
     </header>
@@ -30,12 +32,23 @@
       <!-- 搜索和筛选区域 -->
       <div class="card">
         <div class="search-bar">
-          <input
-            type="text"
-            v-model="searchQuery"
-            placeholder="🔍 搜索网站、用户名或备注..."
-            @input="handleSearchInput"
-          />
+          <div class="search-input-wrapper">
+            <span class="search-icon">🔍</span>
+            <input
+              type="text"
+              v-model="searchQuery"
+              placeholder="搜索网站、用户名或备注..."
+              @input="handleSearchInput"
+            />
+            <button
+              v-if="searchQuery"
+              class="search-clear-btn"
+              @click="clearSearch"
+              type="button"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         <div class="category-filter">
@@ -44,7 +57,7 @@
             :class="{ active: selectedCategory === 'all' }"
             @click="selectCategory('all')"
           >
-            全部
+            全部 ({{ passwords.length }})
           </span>
           <span
             v-for="category in categories"
@@ -53,7 +66,7 @@
             :class="{ active: selectedCategory === category }"
             @click="selectCategory(category)"
           >
-            {{ category }}
+            {{ category }} ({{ getCategoryCount(category) }})
           </span>
         </div>
       </div>
@@ -65,6 +78,7 @@
           <span v-if="filteredPasswords.length !== passwords.length">
             🔍 筛选结果：<strong>{{ filteredPasswords.length }}</strong> 条
           </span>
+          <span v-if="isSearching">⏳ 搜索中...</span>
         </div>
       </div>
 
@@ -74,93 +88,110 @@
           v-for="password in filteredPasswords"
           :key="password.id"
           class="password-item"
+          :class="{ 'password-item-expanded': expandedIds.includes(password.id) }"
         >
-          <div class="password-item-header">
-            <span class="password-item-title">{{ safeDisplay(password.title) }}</span>
-            <span class="password-item-category">{{ password.category }}</span>
-          </div>
-
-          <div class="password-item-content">
-            <div class="password-item-field">
-              <label>用户名</label>
-              <div class="password-item-field-value">
-                <input
-                  type="text"
-                  :value="safeDisplay(password.username)"
-                  readonly
-                />
-                <button
-                  class="copy-btn"
-                  :class="{ copied: copiedField === `${password.id}-username` }"
-                  @click="copyField(password.username, `${password.id}-username`, '用户名')"
-                  :disabled="isCopying"
-                >
-                  {{ copiedField === `${password.id}-username` ? '已复制' : '复制' }}
-                </button>
-              </div>
+          <div class="password-item-header" @click="toggleExpand(password.id)">
+            <div class="password-item-title-wrapper">
+              <span class="password-item-title">{{ safeDisplay(password.title) }}</span>
+              <span class="password-item-category">{{ password.category }}</span>
             </div>
-
-            <div class="password-item-field">
-              <label>密码</label>
-              <div class="password-item-field-value">
-                <input
-                  :type="showPasswords.includes(password.id) ? 'text' : 'password'"
-                  :value="safeDisplay(password.password)"
-                  readonly
-                />
-                <button
-                  class="btn btn-sm btn-secondary"
-                  @click="togglePasswordVisibility(password.id)"
-                >
-                  {{ showPasswords.includes(password.id) ? '隐藏' : '显示' }}
-                </button>
-                <button
-                  class="copy-btn"
-                  :class="{ copied: copiedField === `${password.id}-password` }"
-                  @click="copyField(password.password, `${password.id}-password`, '密码')"
-                  :disabled="isCopying"
-                >
-                  {{ copiedField === `${password.id}-password` ? '已复制' : '复制' }}
-                </button>
-              </div>
-            </div>
-
-            <div v-if="password.notes" class="password-item-field">
-              <label>备注</label>
-              <div class="password-item-field-value">
-                <input
-                  type="text"
-                  :value="safeDisplay(password.notes)"
-                  readonly
-                />
-                <button
-                  v-if="password.notes"
-                  class="copy-btn copy-btn-sm"
-                  :class="{ copied: copiedField === `${password.id}-notes` }"
-                  @click="copyField(password.notes, `${password.id}-notes`, '备注')"
-                  :disabled="isCopying"
-                >
-                  {{ copiedField === `${password.id}-notes` ? '✓' : '复制' }}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="password-item-meta">
-            <span class="meta-item">创建时间: {{ formatDate(password.createdAt) }}</span>
-            <span v-if="password.updatedAt !== password.createdAt" class="meta-item">
-              更新时间: {{ formatDate(password.updatedAt) }}
+            <span class="expand-icon">
+              {{ expandedIds.includes(password.id) ? '▼' : '▶' }}
             </span>
           </div>
 
-          <div class="password-item-actions">
-            <button class="btn btn-sm btn-secondary" @click="openEditModal(password)">
-              ✏️ 编辑
-            </button>
-            <button class="btn btn-sm btn-danger" @click="confirmDelete(password)">
-              🗑️ 删除
-            </button>
-          </div>
+          <transition name="expand">
+            <div v-show="expandedIds.includes(password.id)" class="password-item-details">
+              <div class="password-item-content">
+                <div class="password-item-field">
+                  <label>用户名</label>
+                  <div class="password-item-field-value">
+                    <input
+                      type="text"
+                      :value="safeDisplay(password.username)"
+                      readonly
+                      class="password-field-input"
+                    />
+                    <button
+                      class="copy-btn"
+                      :class="{ copied: copiedField === `${password.id}-username` }"
+                      @click.stop="copyField(password.username, `${password.id}-username`, '用户名')"
+                      :disabled="isCopying"
+                      type="button"
+                    >
+                      {{ copiedField === `${password.id}-username` ? '✓ 已复制' : '复制' }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="password-item-field">
+                  <label>密码</label>
+                  <div class="password-item-field-value">
+                    <input
+                      :type="showPasswords.includes(password.id) ? 'text' : 'password'"
+                      :value="safeDisplay(password.password)"
+                      readonly
+                      class="password-field-input"
+                    />
+                    <button
+                      class="btn btn-sm btn-secondary"
+                      @click.stop="togglePasswordVisibility(password.id)"
+                      type="button"
+                    >
+                      {{ showPasswords.includes(password.id) ? '🙈 隐藏' : '👁️ 显示' }}
+                    </button>
+                    <button
+                      class="copy-btn"
+                      :class="{ copied: copiedField === `${password.id}-password` }"
+                      @click.stop="copyField(password.password, `${password.id}-password`, '密码')"
+                      :disabled="isCopying"
+                      type="button"
+                    >
+                      {{ copiedField === `${password.id}-password` ? '✓ 已复制' : '复制' }}
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="password.notes" class="password-item-field">
+                  <label>备注</label>
+                  <div class="password-item-field-value">
+                    <input
+                      type="text"
+                      :value="safeDisplay(password.notes)"
+                      readonly
+                      class="password-field-input"
+                    />
+                    <button
+                      v-if="password.notes"
+                      class="copy-btn copy-btn-sm"
+                      :class="{ copied: copiedField === `${password.id}-notes` }"
+                      @click.stop="copyField(password.notes, `${password.id}-notes`, '备注')"
+                      :disabled="isCopying"
+                      type="button"
+                    >
+                      {{ copiedField === `${password.id}-notes` ? '✓' : '复制' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="password-item-meta">
+                <span class="meta-item">📅 创建时间: {{ formatDate(password.createdAt) }}</span>
+                <span v-if="password.updatedAt !== password.createdAt" class="meta-item">
+                  ✏️ 更新时间: {{ formatDate(password.updatedAt) }}
+                </span>
+              </div>
+
+              <div class="password-item-actions">
+                <button class="btn btn-sm btn-secondary" @click.stop="openEditModal(password)">
+                  ✏️ 编辑
+                </button>
+                <button class="btn btn-sm btn-danger" @click.stop="confirmDelete(password)">
+                  🗑️ 删除
+                </button>
+              </div>
+            </div>
+          </transition>
         </div>
       </div>
 
@@ -179,12 +210,12 @@
       <div class="modal-content">
         <div class="modal-header">
           <h3>{{ editingPassword ? '编辑密码' : '添加新密码' }}</h3>
-          <button class="close-btn" @click="closeModal">&times;</button>
+          <button class="close-btn" @click="closeModal" type="button">&times;</button>
         </div>
 
         <form @submit.prevent="handleSavePassword">
           <div class="form-group">
-            <label for="title">网站/应用名称 *</label>
+            <label for="title">网站/应用名称 <span class="required">*</span></label>
             <input
               id="title"
               v-model="formData.title"
@@ -192,11 +223,13 @@
               placeholder="例如：GitHub、微信、邮箱..."
               required
               maxlength="100"
+              :class="{ 'input-error': formErrors.title }"
             />
+            <p v-if="formErrors.title" class="error-message">{{ formErrors.title }}</p>
           </div>
 
           <div class="form-group">
-            <label for="username">用户名/邮箱 *</label>
+            <label for="username">用户名/邮箱 <span class="required">*</span></label>
             <input
               id="username"
               v-model="formData.username"
@@ -204,11 +237,13 @@
               placeholder="输入用户名或邮箱地址"
               required
               maxlength="200"
+              :class="{ 'input-error': formErrors.username }"
             />
+            <p v-if="formErrors.username" class="error-message">{{ formErrors.username }}</p>
           </div>
 
           <div class="form-group">
-            <label for="password">密码 *</label>
+            <label for="password">密码 <span class="required">*</span></label>
             <div class="password-input-group">
               <input
                 id="password"
@@ -217,13 +252,14 @@
                 placeholder="输入密码"
                 required
                 maxlength="500"
+                :class="{ 'input-error': formErrors.password }"
               />
               <button
                 type="button"
                 class="btn btn-sm btn-secondary"
                 @click="showFormPassword = !showFormPassword"
               >
-                {{ showFormPassword ? '隐藏' : '显示' }}
+                {{ showFormPassword ? '🙈' : '👁️' }}
               </button>
               <button
                 type="button"
@@ -233,6 +269,19 @@
               >
                 🔄 生成
               </button>
+            </div>
+            <p v-if="formErrors.password" class="error-message">{{ formErrors.password }}</p>
+            <div v-if="formData.password" class="password-strength">
+              <span class="strength-label">密码强度:</span>
+              <div class="strength-bars">
+                <span
+                  v-for="i in 4"
+                  :key="i"
+                  class="strength-bar"
+                  :class="getStrengthClass(i)"
+                ></span>
+              </div>
+              <span class="strength-text">{{ passwordStrengthText }}</span>
             </div>
           </div>
 
@@ -254,13 +303,20 @@
               rows="3"
               maxlength="1000"
             ></textarea>
+            <p class="char-count">{{ formData.notes?.length || 0 }}/1000</p>
           </div>
 
-          <div style="display: flex; gap: 10px; justify-content: flex-end">
+          <!-- 重复检查警告 -->
+          <div v-if="duplicateWarning" class="warning-box">
+            <span class="warning-icon">⚠️</span>
+            <span class="warning-text">{{ duplicateWarning }}</span>
+          </div>
+
+          <div class="modal-actions">
             <button type="button" class="btn btn-secondary" @click="closeModal">
               取消
             </button>
-            <button type="submit" class="btn btn-primary" :disabled="isSaving">
+            <button type="submit" class="btn btn-primary" :disabled="isSaving || hasDuplicate">
               {{ isSaving ? '保存中...' : (editingPassword ? '保存修改' : '添加密码') }}
             </button>
           </div>
@@ -268,22 +324,45 @@
       </div>
     </div>
 
-    <!-- 删除确认模态框 -->
+    <!-- 删除确认模态框（增强版） -->
     <div v-if="showDeleteModal" class="modal-overlay" @click.self="closeDeleteModal">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h3>确认删除</h3>
-          <button class="close-btn" @click="closeDeleteModal">&times;</button>
+      <div class="modal-content modal-content-danger">
+        <div class="modal-header modal-header-danger">
+          <h3>⚠️ 确认删除</h3>
+          <button class="close-btn" @click="closeDeleteModal" type="button">&times;</button>
         </div>
 
-        <p>确定要删除 <strong>{{ safeDisplay(passwordToDelete?.title) }}</strong> 的密码记录吗？</p>
-        <p style="color: #dc3545; margin-top: 10px;">此操作不可撤销！</p>
+        <div class="delete-warning-section">
+          <div class="delete-icon">🗑️</div>
+          <div class="delete-warning-text">
+            <p>您即将删除 <strong class="delete-title">{{ safeDisplay(passwordToDelete?.title) }}</strong> 的密码记录。</p>
+            <p class="delete-subtitle">此操作 <strong>不可撤销</strong>！</p>
+          </div>
+        </div>
 
-        <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px;">
-          <button class="btn btn-secondary" @click="closeDeleteModal">
+        <div class="form-group">
+          <label for="deleteConfirm">请输入 <strong>"确认删除"</strong> 以继续：</label>
+          <input
+            id="deleteConfirm"
+            v-model="deleteConfirmInput"
+            type="text"
+            placeholder="请输入：确认删除"
+            :class="{ 'input-error': deleteConfirmError }"
+            @input="deleteConfirmError = false"
+          />
+          <p v-if="deleteConfirmError" class="error-message">{{ deleteConfirmError }}</p>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" @click="closeDeleteModal">
             取消
           </button>
-          <button class="btn btn-danger" @click="handleDeletePassword" :disabled="isDeleting">
+          <button
+            type="button"
+            class="btn btn-danger"
+            @click="handleDeletePassword"
+            :disabled="isDeleting || deleteConfirmInput !== '确认删除'"
+          >
             {{ isDeleting ? '删除中...' : '确认删除' }}
           </button>
         </div>
@@ -295,33 +374,47 @@
       <div class="modal-content modal-content-large">
         <div class="modal-header">
           <h3>数据备份与恢复</h3>
-          <button class="close-btn" @click="closeBackupModal">&times;</button>
+          <button class="close-btn" @click="closeBackupModal" type="button">&times;</button>
         </div>
 
         <div class="backup-section">
           <h4>📤 导出数据</h4>
           <p>将所有密码数据导出为加密文件进行备份</p>
-          <button class="btn btn-primary" @click="exportData" :disabled="isExporting">
-            {{ isExporting ? '导出中...' : '导出数据' }}
-          </button>
+          <div class="backup-actions">
+            <button class="btn btn-primary" @click="exportData" :disabled="isExporting">
+              {{ isExporting ? '导出中...' : '导出数据' }}
+            </button>
+            <span class="backup-hint">建议定期备份以防止数据丢失</span>
+          </div>
         </div>
 
         <div class="backup-section">
           <h4>📥 导入数据</h4>
           <p>从之前导出的备份文件恢复密码数据</p>
-          <input
-            type="file"
-            ref="importFileInput"
-            @change="handleImportFile"
-            accept=".json,.txt"
-            style="display: none"
-          />
-          <button class="btn btn-secondary" @click="triggerImport">
-            选择文件
-          </button>
-          <p v-if="importStatus.message" :class="importStatus.type">
+          <div class="backup-actions">
+            <input
+              type="file"
+              ref="importFileInput"
+              @change="handleImportFile"
+              accept=".json,.txt"
+              style="display: none"
+            />
+            <button class="btn btn-secondary" @click="triggerImport">
+              选择文件
+            </button>
+          </div>
+          <p v-if="importStatus.message" class="import-status" :class="importStatus.type">
             {{ importStatus.message }}
           </p>
+        </div>
+
+        <div class="backup-section backup-section-warning">
+          <h4>⚠️ 安全提示</h4>
+          <ul class="warning-list">
+            <li>导出的文件包含您的所有密码，请妥善保管</li>
+            <li>不要在不安全的环境中打开备份文件</li>
+            <li>导入数据将覆盖现有所有密码记录</li>
+          </ul>
         </div>
       </div>
     </div>
@@ -329,7 +422,7 @@
 </template>
 
 <script>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { encrypt, decrypt, isValidEncryptedData, generateRandomPassword } from './utils/encryption'
 import { saveToStorage, loadFromStorage, isStorageAvailable, getStorageUsage } from './utils/storage'
 import { copyToClipboard } from './utils/clipboard'
@@ -342,11 +435,13 @@ export default {
     const searchQuery = ref('')
     const selectedCategory = ref('all')
     const showPasswords = ref([])
+    const expandedIds = ref([])
     const copiedField = ref(null)
     const isCopying = ref(false)
     const isSaving = ref(false)
     const isDeleting = ref(false)
     const isExporting = ref(false)
+    const isSearching = ref(false)
     
     // 模态框状态
     const showModal = ref(false)
@@ -356,7 +451,7 @@ export default {
     const passwordToDelete = ref(null)
     const showFormPassword = ref(false)
     
-    // 表单数据
+    // 表单数据和验证
     const formData = ref({
       title: '',
       username: '',
@@ -364,6 +459,20 @@ export default {
       category: '其他',
       notes: ''
     })
+    
+    const formErrors = ref({
+      title: '',
+      username: '',
+      password: ''
+    })
+
+    // 删除确认
+    const deleteConfirmInput = ref('')
+    const deleteConfirmError = ref('')
+
+    // 重复检查
+    const duplicateWarning = ref('')
+    const hasDuplicate = ref(false)
 
     // 分类列表
     const categories = ref([
@@ -374,7 +483,7 @@ export default {
     const toast = ref({
       show: false,
       message: '',
-      type: 'info' // info, success, warning, error
+      type: 'info'
     })
 
     // 导入状态
@@ -386,17 +495,14 @@ export default {
     // 文件输入引用
     const importFileInput = ref(null)
 
-    // 定时器引用（用于清理）
+    // 搜索防抖定时器
+    let searchDebounceTimer = null
     let toastTimer = null
 
     /**
      * 显示 Toast 提示
-     * @param {string} message - 提示消息
-     * @param {string} type - 提示类型 (info, success, warning, error)
-     * @param {number} duration - 显示时长（毫秒）
      */
     const showToast = (message, type = 'info', duration = 3000) => {
-      // 清除之前的定时器
       if (toastTimer) {
         clearTimeout(toastTimer)
         toastTimer = null
@@ -408,7 +514,6 @@ export default {
         type
       }
 
-      // 自动关闭
       toastTimer = setTimeout(() => {
         toast.value.show = false
       }, duration)
@@ -428,7 +533,7 @@ export default {
     }
 
     /**
-     * 安全显示值（处理 null/undefined）
+     * 安全显示值
      */
     const safeDisplay = (value) => {
       if (value === null || value === undefined) {
@@ -460,48 +565,150 @@ export default {
     }
 
     /**
+     * 获取分类数量
+     */
+    const getCategoryCount = (category) => {
+      try {
+        return passwords.value.filter(p => p.category === category).length
+      } catch (error) {
+        return 0
+      }
+    }
+
+    /**
+     * 切换展开状态
+     */
+    const toggleExpand = (id) => {
+      try {
+        const index = expandedIds.value.indexOf(id)
+        if (index !== -1) {
+          expandedIds.value.splice(index, 1)
+        } else {
+          expandedIds.value.push(id)
+        }
+      } catch (error) {
+        console.error('切换展开状态失败:', error)
+      }
+    }
+
+    /**
      * 验证密码数据
      */
     const validatePasswordData = (data) => {
-      const errors = []
+      const errors = {
+        title: '',
+        username: '',
+        password: ''
+      }
+      let isValid = true
       
       if (!data.title || data.title.trim() === '') {
-        errors.push('网站/应用名称不能为空')
-      }
-      if (data.title && data.title.length > 100) {
-        errors.push('网站/应用名称不能超过100个字符')
+        errors.title = '网站/应用名称不能为空'
+        isValid = false
+      } else if (data.title.length > 100) {
+        errors.title = '网站/应用名称不能超过100个字符'
+        isValid = false
       }
       
       if (!data.username || data.username.trim() === '') {
-        errors.push('用户名/邮箱不能为空')
-      }
-      if (data.username && data.username.length > 200) {
-        errors.push('用户名/邮箱不能超过200个字符')
+        errors.username = '用户名/邮箱不能为空'
+        isValid = false
+      } else if (data.username.length > 200) {
+        errors.username = '用户名/邮箱不能超过200个字符'
+        isValid = false
       }
       
       if (!data.password || data.password.trim() === '') {
-        errors.push('密码不能为空')
-      }
-      if (data.password && data.password.length > 500) {
-        errors.push('密码不能超过500个字符')
-      }
-      
-      if (data.notes && data.notes.length > 1000) {
-        errors.push('备注不能超过1000个字符')
+        errors.password = '密码不能为空'
+        isValid = false
+      } else if (data.password.length > 500) {
+        errors.password = '密码不能超过500个字符'
+        isValid = false
       }
       
-      return {
-        isValid: errors.length === 0,
-        errors
+      formErrors.value = errors
+      return isValid
+    }
+
+    /**
+     * 检查重复记录
+     */
+    const checkDuplicate = () => {
+      try {
+        const title = formData.value.title?.trim()
+        const username = formData.value.username?.trim()
+        
+        if (!title || !username) {
+          duplicateWarning.value = ''
+          hasDuplicate.value = false
+          return
+        }
+
+        const existingIndex = passwords.value.findIndex(p => {
+          if (editingPassword.value && p.id === editingPassword.value.id) {
+            return false
+          }
+          return (
+            p.title?.trim().toLowerCase() === title.toLowerCase() &&
+            p.username?.trim().toLowerCase() === username.toLowerCase()
+          )
+        })
+
+        if (existingIndex !== -1) {
+          duplicateWarning.value = `已存在相同的记录（${title} - ${username}）`
+          hasDuplicate.value = true
+        } else {
+          duplicateWarning.value = ''
+          hasDuplicate.value = false
+        }
+      } catch (error) {
+        console.error('检查重复记录失败:', error)
+        duplicateWarning.value = ''
+        hasDuplicate.value = false
       }
+    }
+
+    /**
+     * 密码强度计算
+     */
+    const passwordStrength = computed(() => {
+      const password = formData.value.password || ''
+      let score = 0
+      
+      if (password.length >= 8) score += 1
+      if (password.length >= 12) score += 1
+      if (/[a-z]/.test(password) && /[A-Z]/.test(password)) score += 1
+      if (/\d/.test(password)) score += 1
+      if (/[!@#$%^&*()_+\-=\[\]{}|;:,.<>?]/.test(password)) score += 1
+      
+      if (score <= 2) return 1
+      if (score <= 3) return 2
+      if (score <= 4) return 3
+      return 4
+    })
+
+    const passwordStrengthText = computed(() => {
+      const strength = passwordStrength.value
+      const texts = ['', '弱', '一般', '良好', '强']
+      return texts[strength] || ''
+    })
+
+    const getStrengthClass = (index) => {
+      const strength = passwordStrength.value
+      if (index <= strength) {
+        if (strength <= 1) return 'weak'
+        if (strength <= 2) return 'medium'
+        if (strength <= 3) return 'good'
+        return 'strong'
+      }
+      return 'empty'
     }
 
     /**
      * 从本地存储加载密码
      */
-    const loadPasswords = () => {
+    const loadPasswords = async () => {
       try {
-        // 检查 localStorage 是否可用
         if (!isStorageAvailable()) {
           showToast('浏览器不支持本地存储，数据将无法持久化', 'warning')
           passwords.value = []
@@ -516,11 +723,9 @@ export default {
           return
         }
 
-        // 验证加密数据格式
         if (!isValidEncryptedData(storedData)) {
           console.warn('存储的数据格式无效，尝试直接解析')
           try {
-            // 尝试直接解析为JSON（处理早期未加密的数据）
             const parsedData = typeof storedData === 'string' ? JSON.parse(storedData) : storedData
             if (Array.isArray(parsedData)) {
               passwords.value = parsedData
@@ -535,9 +740,8 @@ export default {
           return
         }
 
-        // 解密数据
         try {
-          const decryptedData = decrypt(storedData)
+          const decryptedData = await decrypt(storedData)
           
           if (!decryptedData || decryptedData.trim() === '') {
             console.warn('解密后的数据为空')
@@ -545,7 +749,6 @@ export default {
             return
           }
 
-          // 解析JSON
           const parsedData = JSON.parse(decryptedData)
           
           if (!Array.isArray(parsedData)) {
@@ -555,7 +758,6 @@ export default {
             return
           }
 
-          // 验证并清理数据
           passwords.value = parsedData.map(item => ({
             id: item.id || Date.now().toString(),
             title: safeDisplay(item.title),
@@ -569,7 +771,6 @@ export default {
 
           console.log(`成功加载 ${passwords.value.length} 条密码记录`)
           
-          // 输出存储使用情况
           const usage = getStorageUsage()
           if (usage) {
             console.log(`存储使用情况: ${usage.totalKB} KB`)
@@ -591,26 +792,22 @@ export default {
     /**
      * 保存密码到本地存储
      */
-    const savePasswords = () => {
+    const savePasswords = async () => {
       try {
-        // 检查 localStorage 是否可用
         if (!isStorageAvailable()) {
           showToast('浏览器不支持本地存储，数据无法保存', 'error')
           return false
         }
 
-        // 序列化数据
         const jsonString = JSON.stringify(passwords.value)
         
-        // 加密数据
         try {
-          const encryptedData = encrypt(jsonString)
+          const encryptedData = await encrypt(jsonString)
           
           if (!encryptedData || encryptedData.trim() === '') {
             throw new Error('加密结果为空')
           }
 
-          // 保存到存储
           const saveResult = saveToStorage('passwords', encryptedData)
           
           if (!saveResult) {
@@ -634,26 +831,21 @@ export default {
     }
 
     /**
-     * 过滤后的密码列表
+     * 过滤后的密码列表（优化版）
      */
     const filteredPasswords = computed(() => {
       try {
         let result = passwords.value
 
-        // 确保 result 是数组
         if (!Array.isArray(result)) {
           console.warn('passwords.value 不是数组，重置为空')
-          result = []
+          return []
         }
 
-        // 按分类筛选
         if (selectedCategory.value && selectedCategory.value !== 'all') {
-          result = result.filter(p => {
-            return p.category === selectedCategory.value
-          })
+          result = result.filter(p => p.category === selectedCategory.value)
         }
 
-        // 按搜索关键词筛选
         if (searchQuery.value && searchQuery.value.trim()) {
           const query = searchQuery.value.toLowerCase().trim()
           result = result.filter(p => {
@@ -662,11 +854,7 @@ export default {
               const username = safeDisplay(p.username).toLowerCase()
               const notes = safeDisplay(p.notes).toLowerCase()
               
-              return (
-                title.includes(query) ||
-                username.includes(query) ||
-                notes.includes(query)
-              )
+              return title.includes(query) || username.includes(query) || notes.includes(query)
             } catch (error) {
               console.error('搜索过滤时发生错误:', error)
               return false
@@ -674,14 +862,12 @@ export default {
           })
         }
 
-        // 按创建时间排序（最新的在前）
-        return result.sort((a, b) => {
+        return result.slice().sort((a, b) => {
           try {
             const dateA = new Date(a.createdAt || 0).getTime()
             const dateB = new Date(b.createdAt || 0).getTime()
             return dateB - dateA
           } catch (error) {
-            console.error('排序时发生错误:', error)
             return 0
           }
         })
@@ -693,10 +879,26 @@ export default {
     })
 
     /**
-     * 处理搜索输入
+     * 处理搜索输入（带防抖）
      */
     const handleSearchInput = () => {
-      // 可以在这里添加搜索防抖等优化
+      isSearching.value = true
+      
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer)
+      }
+
+      searchDebounceTimer = setTimeout(() => {
+        isSearching.value = false
+      }, 300)
+    }
+
+    /**
+     * 清除搜索
+     */
+    const clearSearch = () => {
+      searchQuery.value = ''
+      isSearching.value = false
     }
 
     /**
@@ -718,6 +920,9 @@ export default {
         category: '其他',
         notes: ''
       }
+      formErrors.value = { title: '', username: '', password: '' }
+      duplicateWarning.value = ''
+      hasDuplicate.value = false
       showFormPassword.value = false
       showModal.value = true
     }
@@ -739,6 +944,9 @@ export default {
         category: password.category || '其他',
         notes: safeDisplay(password.notes)
       }
+      formErrors.value = { title: '', username: '', password: '' }
+      duplicateWarning.value = ''
+      hasDuplicate.value = false
       showFormPassword.value = false
       showModal.value = true
     }
@@ -756,6 +964,9 @@ export default {
         category: '其他',
         notes: ''
       }
+      formErrors.value = { title: '', username: '', password: '' }
+      duplicateWarning.value = ''
+      hasDuplicate.value = false
       showFormPassword.value = false
     }
 
@@ -768,15 +979,17 @@ export default {
       isSaving.value = true
       
       try {
-        // 验证数据
-        const validation = validatePasswordData(formData.value)
-        if (!validation.isValid) {
-          showToast(validation.errors[0], 'warning')
+        if (!validatePasswordData(formData.value)) {
+          return
+        }
+
+        checkDuplicate()
+        if (hasDuplicate.value) {
+          showToast(duplicateWarning.value, 'warning')
           return
         }
 
         if (editingPassword.value) {
-          // 编辑现有密码
           const index = passwords.value.findIndex(p => p.id === editingPassword.value.id)
           if (index !== -1) {
             passwords.value[index] = {
@@ -789,7 +1002,6 @@ export default {
             return
           }
         } else {
-          // 添加新密码
           const newPassword = {
             id: Date.now().toString(),
             ...formData.value,
@@ -799,8 +1011,7 @@ export default {
           passwords.value.push(newPassword)
         }
 
-        // 保存到存储
-        const saveResult = savePasswords()
+        const saveResult = await savePasswords()
         
         if (saveResult) {
           showToast(editingPassword.value ? '密码已更新' : '密码已添加', 'success')
@@ -844,6 +1055,8 @@ export default {
         return
       }
       passwordToDelete.value = password
+      deleteConfirmInput.value = ''
+      deleteConfirmError.value = false
       showDeleteModal.value = true
     }
 
@@ -853,6 +1066,8 @@ export default {
     const closeDeleteModal = () => {
       showDeleteModal.value = false
       passwordToDelete.value = null
+      deleteConfirmInput.value = ''
+      deleteConfirmError.value = false
     }
 
     /**
@@ -860,6 +1075,11 @@ export default {
      */
     const handleDeletePassword = async () => {
       if (isDeleting.value) return
+      
+      if (deleteConfirmInput.value !== '确认删除') {
+        deleteConfirmError.value = '请输入"确认删除"以继续'
+        return
+      }
       
       isDeleting.value = true
       
@@ -875,11 +1095,9 @@ export default {
           return
         }
 
-        // 从数组中移除
         passwords.value.splice(index, 1)
 
-        // 保存到存储
-        const saveResult = savePasswords()
+        const saveResult = await savePasswords()
         
         if (saveResult) {
           showToast('密码已删除', 'success')
@@ -933,7 +1151,6 @@ export default {
           copiedField.value = fieldId
           showToast(`${fieldName}已复制到剪贴板`, 'success')
           
-          // 2秒后重置复制状态
           setTimeout(() => {
             if (copiedField.value === fieldId) {
               copiedField.value = null
@@ -965,32 +1182,26 @@ export default {
           return
         }
 
-        // 准备导出数据
-        const exportData = {
+        const exportDataObj = {
           version: '1.0',
           exportDate: new Date().toISOString(),
           count: passwords.value.length,
           data: passwords.value
         }
 
-        // 转换为JSON字符串
-        const jsonString = JSON.stringify(exportData, null, 2)
+        const jsonString = JSON.stringify(exportDataObj, null, 2)
         
-        // 创建Blob
         const blob = new Blob([jsonString], { type: 'application/json' })
         
-        // 创建下载链接
         const url = URL.createObjectURL(blob)
         const link = document.createElement('a')
         link.href = url
         link.download = `password_backup_${new Date().toISOString().split('T')[0]}.json`
         
-        // 触发下载
         document.body.appendChild(link)
         link.click()
         document.body.removeChild(link)
         
-        // 清理URL
         URL.revokeObjectURL(url)
 
         showToast(`已导出 ${passwords.value.length} 条记录`, 'success')
@@ -1028,7 +1239,6 @@ export default {
           type: 'info'
         }
 
-        // 读取文件内容
         const text = await new Promise((resolve, reject) => {
           const reader = new FileReader()
           reader.onload = (e) => resolve(e.target.result)
@@ -1036,7 +1246,6 @@ export default {
           reader.readAsText(file)
         })
 
-        // 解析JSON
         let parsedData
         try {
           parsedData = JSON.parse(text)
@@ -1044,12 +1253,10 @@ export default {
           throw new Error('文件格式错误，不是有效的JSON文件')
         }
 
-        // 验证数据格式
         if (!parsedData.data || !Array.isArray(parsedData.data)) {
           throw new Error('文件数据格式无效')
         }
 
-        // 确认导入
         const confirmImport = window.confirm(
           `即将导入 ${parsedData.data.length} 条记录，这将覆盖现有数据。是否继续？`
         )
@@ -1062,7 +1269,6 @@ export default {
           return
         }
 
-        // 导入数据
         passwords.value = parsedData.data.map(item => ({
           id: item.id || Date.now().toString(),
           title: safeDisplay(item.title),
@@ -1074,8 +1280,7 @@ export default {
           updatedAt: item.updatedAt || item.createdAt || new Date().toISOString()
         }))
 
-        // 保存到存储
-        const saveResult = savePasswords()
+        const saveResult = await savePasswords()
 
         if (saveResult) {
           importStatus.value = {
@@ -1098,7 +1303,6 @@ export default {
         }
         showToast(`导入失败: ${error.message}`, 'error')
       } finally {
-        // 重置文件输入
         if (event.target) {
           event.target.value = ''
         }
@@ -1121,29 +1325,35 @@ export default {
       importStatus.value = { message: '', type: '' }
     }
 
+    // 监听表单变化，检查重复
+    watch([() => formData.value.title, () => formData.value.username], () => {
+      if (showModal.value) {
+        checkDuplicate()
+      }
+    })
+
     // 组件挂载时加载数据
     onMounted(() => {
       loadPasswords()
       
-      // 检查剪贴板支持
       if (typeof navigator !== 'undefined' && !navigator.clipboard) {
         console.warn('浏览器不支持 Clipboard API，将使用降级方案')
       }
     })
 
     return {
-      // 数据
       passwords,
       searchQuery,
       selectedCategory,
       showPasswords,
+      expandedIds,
       copiedField,
       isCopying,
       isSaving,
       isDeleting,
       isExporting,
+      isSearching,
       
-      // 模态框
       showModal,
       showDeleteModal,
       showBackupModal,
@@ -1151,28 +1361,38 @@ export default {
       passwordToDelete,
       showFormPassword,
       
-      // 表单
       formData,
+      formErrors,
       categories,
       
-      // Toast
+      deleteConfirmInput,
+      deleteConfirmError,
+      
+      duplicateWarning,
+      hasDuplicate,
+      
       toast,
       
-      // 导入
       importStatus,
       importFileInput,
       
-      // 计算属性
       filteredPasswords,
+      passwordStrength,
+      passwordStrengthText,
       
-      // 方法
       showToast,
       getToastIcon,
       safeDisplay,
       formatDate,
+      getCategoryCount,
+      toggleExpand,
+      validatePasswordData,
+      checkDuplicate,
+      getStrengthClass,
       loadPasswords,
       savePasswords,
       handleSearchInput,
+      clearSearch,
       selectCategory,
       openAddModal,
       openEditModal,
@@ -1193,3 +1413,24 @@ export default {
   }
 }
 </script>
+
+<style scoped>
+/* 展开过渡动画 */
+.expand-enter-active,
+.expand-leave-active {
+  transition: max-height 0.3s ease, opacity 0.3s ease;
+  overflow: hidden;
+}
+
+.expand-enter-from,
+.expand-leave-to {
+  max-height: 0;
+  opacity: 0;
+}
+
+.expand-enter-to,
+.expand-leave-from {
+  max-height: 500px;
+  opacity: 1;
+}
+</style>

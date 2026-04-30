@@ -1,97 +1,102 @@
 /**
  * 加密/解密工具
- * 增强版：添加版本控制、更安全的加密机制和完整的错误处理
+ * 增强版：使用 Web Crypto API 实现 AES-GCM 加密
+ * 格式：版本号:Base64(IV):Base64(加密数据):Base64(认证标签):盐值
  */
 
-// 加密版本号，用于未来的兼容性和升级
-const ENCRYPTION_VERSION = 'v1'
+const ENCRYPTION_VERSION = 'v2'
 
-// 基础密钥（实际应用中应该让用户设置主密码）
-// 注意：这是一个基础保护方案，对于高度敏感数据，建议使用专业加密库
-const BASE_SECRET = 'password_manager_secure_base_2024'
+const BASE_SECRET = 'password_manager_secure_base_2025_aes_gcm'
 
-/**
- * 生成密钥派生函数
- * @param {string} salt - 盐值
- * @param {number} iterations - 迭代次数
- * @returns {string} - 派生的密钥
- */
-const deriveKey = (salt, iterations = 1000) => {
-  let key = BASE_SECRET + salt
+const IV_LENGTH = 12
+const SALT_LENGTH = 16
+const TAG_LENGTH = 128
+
+const textEncoder = new TextEncoder()
+const textDecoder = new TextDecoder()
+
+const stringToArrayBuffer = (str) => {
+  return textEncoder.encode(str)
+}
+
+const arrayBufferToString = (buffer) => {
+  return textDecoder.decode(buffer)
+}
+
+const arrayBufferToBase64 = (buffer) => {
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i])
+  }
+  return btoa(binary)
+}
+
+const base64ToArrayBuffer = (base64) => {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes
+}
+
+const generateSalt = () => {
+  const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+  let salt = ''
+  const array = new Uint8Array(SALT_LENGTH)
   
-  // 简单的密钥派生（实际应用中应使用PBKDF2或类似标准算法）
-  for (let i = 0; i < iterations; i++) {
-    let hash = 0
-    for (let j = 0; j < key.length; j++) {
-      hash = ((hash << 5) - hash) + key.charCodeAt(j)
-      hash = hash & hash
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(array)
+  } else {
+    for (let i = 0; i < SALT_LENGTH; i++) {
+      array[i] = Math.floor(Math.random() * 256)
     }
-    key = key + String.fromCharCode(Math.abs(hash % 256))
   }
   
-  return key
+  for (let i = 0; i < SALT_LENGTH; i++) {
+    salt += charset[array[i] % charset.length]
+  }
+  return salt
 }
 
-/**
- * 增强的XOR加密
- * @param {string} text - 原始文本
- * @param {string} key - 密钥
- * @returns {string} - 加密后的文本
- */
-const xorEncrypt = (text, key) => {
-  if (!text || !key) {
-    throw new Error('加密参数无效')
+const generateIV = () => {
+  const iv = new Uint8Array(IV_LENGTH)
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(iv)
+  } else {
+    for (let i = 0; i < IV_LENGTH; i++) {
+      iv[i] = Math.floor(Math.random() * 256)
+    }
   }
-  
-  let result = ''
-  const keyLength = key.length
-  
-  for (let i = 0; i < text.length; i++) {
-    const charCode = text.charCodeAt(i)
-    const keyCharCode = key.charCodeAt(i % keyLength)
-    const encryptedCharCode = charCode ^ keyCharCode
-    result += String.fromCharCode(encryptedCharCode)
-  }
-  
-  return result
+  return iv
 }
 
-/**
- * Base64编码（增强版，支持特殊字符）
- * @param {string} text - 原始文本
- * @returns {string} - Base64编码后的文本
- */
-const base64Encode = (text) => {
-  try {
-    // 先编码为UTF-8字节，再进行Base64编码
-    const utf8Bytes = unescape(encodeURIComponent(text))
-    return btoa(utf8Bytes)
-  } catch (error) {
-    console.error('Base64编码失败:', error)
-    throw new Error('Base64编码失败')
-  }
+const deriveKey = async (salt) => {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    stringToArrayBuffer(BASE_SECRET + salt),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits', 'deriveKey']
+  )
+
+  const derivedKey = await crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: stringToArrayBuffer(salt),
+      iterations: 100000,
+      hash: 'SHA-256'
+    },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  )
+
+  return derivedKey
 }
 
-/**
- * Base64解码（增强版，支持特殊字符）
- * @param {string} encoded - Base64编码的文本
- * @returns {string} - 解码后的原始文本
- */
-const base64Decode = (encoded) => {
-  try {
-    const utf8Bytes = atob(encoded)
-    return decodeURIComponent(escape(utf8Bytes))
-  } catch (error) {
-    console.error('Base64解码失败:', error)
-    throw new Error('Base64解码失败')
-  }
-}
-
-/**
- * 生成简单的校验和
- * @param {string} text - 原始文本
- * @returns {string} - 校验和
- */
 const generateChecksum = (text) => {
   let checksum = 0
   for (let i = 0; i < text.length; i++) {
@@ -101,110 +106,196 @@ const generateChecksum = (text) => {
   return Math.abs(checksum).toString(36)
 }
 
-/**
- * 加密函数（增强版）
- * 格式：版本号:Base64(加密数据):校验和:时间戳
- * @param {string} text - 要加密的文本
- * @param {string} [customSalt] - 自定义盐值（可选）
- * @returns {string} - 加密后的字符串
- */
-export const encrypt = (text, customSalt = null) => {
+export const encrypt = async (text, customSalt = null) => {
   try {
     if (!text || typeof text !== 'string') {
       throw new Error('加密数据不能为空或非字符串类型')
     }
 
-    // 1. 生成盐值（使用时间戳+随机数）
-    const timestamp = Date.now().toString()
-    const randomSalt = Math.random().toString(36).substring(2, 10)
-    const salt = customSalt || `${timestamp}_${randomSalt}`
+    if (typeof crypto === 'undefined' || !crypto.subtle) {
+      console.warn('Web Crypto API 不可用，使用降级加密方案')
+      return encryptLegacy(text, customSalt)
+    }
 
-    // 2. 派生密钥
-    const key = deriveKey(salt)
+    const salt = customSalt || generateSalt()
+    const key = await deriveKey(salt)
+    const iv = generateIV()
 
-    // 3. XOR加密
-    const xorEncrypted = xorEncrypt(text, key)
+    const encrypted = await crypto.subtle.encrypt(
+      {
+        name: 'AES-GCM',
+        iv: iv,
+        tagLength: TAG_LENGTH
+      },
+      key,
+      stringToArrayBuffer(text)
+    )
 
-    // 4. Base64编码
-    const base64Encoded = base64Encode(xorEncrypted)
+    const encryptedBytes = new Uint8Array(encrypted)
+    const ciphertext = encryptedBytes.slice(0, encryptedBytes.length - 16)
+    const tag = encryptedBytes.slice(encryptedBytes.length - 16)
 
-    // 5. 生成校验和
-    const checksum = generateChecksum(base64Encoded + salt)
+    const ivBase64 = arrayBufferToBase64(iv)
+    const ciphertextBase64 = arrayBufferToBase64(ciphertext)
+    const tagBase64 = arrayBufferToBase64(tag)
 
-    // 6. 组合最终加密字符串（版本号:Base64数据:校验和:盐值）
-    const finalEncrypted = `${ENCRYPTION_VERSION}:${base64Encoded}:${checksum}:${salt}`
+    const finalEncrypted = `${ENCRYPTION_VERSION}:${ivBase64}:${ciphertextBase64}:${tagBase64}:${salt}`
 
     return finalEncrypted
   } catch (error) {
-    console.error('加密失败:', error)
+    console.error('AES-GCM 加密失败:', error)
     throw new Error(`加密失败: ${error.message}`)
   }
 }
 
-/**
- * 解密函数（增强版）
- * @param {string} encryptedText - 加密后的字符串
- * @returns {string} - 解密后的原始文本
- */
-export const decrypt = (encryptedText) => {
+const encryptLegacy = (text, customSalt = null) => {
+  const timestamp = Date.now().toString()
+  const randomSalt = Math.random().toString(36).substring(2, 10)
+  const salt = customSalt || `${timestamp}_${randomSalt}`
+
+  let key = BASE_SECRET + salt
+  for (let i = 0; i < 1000; i++) {
+    let hash = 0
+    for (let j = 0; j < key.length; j++) {
+      hash = ((hash << 5) - hash) + key.charCodeAt(j)
+      hash = hash & hash
+    }
+    key = key + String.fromCharCode(Math.abs(hash % 256))
+  }
+
+  let result = ''
+  const keyLength = key.length
+  for (let i = 0; i < text.length; i++) {
+    const charCode = text.charCodeAt(i)
+    const keyCharCode = key.charCodeAt(i % keyLength)
+    const encryptedCharCode = charCode ^ keyCharCode
+    result += String.fromCharCode(encryptedCharCode)
+  }
+
+  const utf8Bytes = unescape(encodeURIComponent(result))
+  const base64Encoded = btoa(utf8Bytes)
+  const checksum = generateChecksum(base64Encoded + salt)
+
+  return `v1:${base64Encoded}:${checksum}:${salt}`
+}
+
+export const decrypt = async (encryptedText) => {
   try {
     if (!encryptedText || typeof encryptedText !== 'string') {
       throw new Error('解密数据不能为空或非字符串类型')
     }
 
-    // 1. 解析加密字符串
     const parts = encryptedText.split(':')
-    
-    let base64Encoded, salt, checksum
-    
-    if (parts.length === 4) {
-      // 新版本格式：版本号:Base64数据:校验和:盐值
-      const version = parts[0]
-      base64Encoded = parts[1]
-      checksum = parts[2]
-      salt = parts[3]
-      
-      // 验证版本号（目前只支持v1）
-      if (version !== ENCRYPTION_VERSION) {
-        throw new Error(`不支持的加密版本: ${version}`)
+
+    if (parts[0] === ENCRYPTION_VERSION && parts.length === 5) {
+      const ivBase64 = parts[1]
+      const ciphertextBase64 = parts[2]
+      const tagBase64 = parts[3]
+      const salt = parts[4]
+
+      if (typeof crypto === 'undefined' || !crypto.subtle) {
+        throw new Error('Web Crypto API 不可用，无法解密 v2 格式数据')
       }
-      
-      // 验证校验和
-      const expectedChecksum = generateChecksum(base64Encoded + salt)
-      if (checksum !== expectedChecksum) {
-        throw new Error('数据校验失败，可能已被篡改')
-      }
+
+      const key = await deriveKey(salt)
+      const iv = base64ToArrayBuffer(ivBase64)
+      const ciphertext = base64ToArrayBuffer(ciphertextBase64)
+      const tag = base64ToArrayBuffer(tagBase64)
+
+      const combined = new Uint8Array(ciphertext.length + tag.length)
+      combined.set(ciphertext, 0)
+      combined.set(tag, ciphertext.length)
+
+      const decrypted = await crypto.subtle.decrypt(
+        {
+          name: 'AES-GCM',
+          iv: iv,
+          tagLength: TAG_LENGTH
+        },
+        key,
+        combined
+      )
+
+      return arrayBufferToString(decrypted)
+    } else if (parts[0] === 'v1' && parts.length === 4) {
+      return decryptLegacy(encryptedText)
     } else if (parts.length === 2) {
-      // 旧版本格式：Base64数据:时间戳（向后兼容）
-      console.warn('检测到旧版本加密格式，建议重新保存数据以使用新版本加密')
-      base64Encoded = parts[0]
-      // 旧版本使用固定密钥
-      salt = 'legacy_format'
+      return decryptLegacyFormat(encryptedText)
     } else {
       throw new Error('无效的加密数据格式')
     }
-
-    // 2. 派生密钥
-    const key = deriveKey(salt)
-
-    // 3. Base64解码
-    const base64Decoded = base64Decode(base64Encoded)
-
-    // 4. XOR解密
-    const decrypted = xorEncrypt(base64Decoded, key)
-
-    return decrypted
   } catch (error) {
     console.error('解密失败:', error)
     throw new Error(`解密失败: ${error.message}`)
   }
 }
 
-/**
- * 验证加密数据是否有效
- * @param {string} encryptedText - 加密后的字符串
- * @returns {boolean} - 是否有效
- */
+const decryptLegacy = (encryptedText) => {
+  const parts = encryptedText.split(':')
+  const base64Encoded = parts[1]
+  const checksum = parts[2]
+  const salt = parts[3]
+
+  const expectedChecksum = generateChecksum(base64Encoded + salt)
+  if (checksum !== expectedChecksum) {
+    throw new Error('数据校验失败，可能已被篡改')
+  }
+
+  let key = BASE_SECRET + salt
+  for (let i = 0; i < 1000; i++) {
+    let hash = 0
+    for (let j = 0; j < key.length; j++) {
+      hash = ((hash << 5) - hash) + key.charCodeAt(j)
+      hash = hash & hash
+    }
+    key = key + String.fromCharCode(Math.abs(hash % 256))
+  }
+
+  const utf8Bytes = atob(base64Encoded)
+  const base64Decoded = decodeURIComponent(escape(utf8Bytes))
+
+  let result = ''
+  const keyLength = key.length
+  for (let i = 0; i < base64Decoded.length; i++) {
+    const charCode = base64Decoded.charCodeAt(i)
+    const keyCharCode = key.charCodeAt(i % keyLength)
+    const decryptedCharCode = charCode ^ keyCharCode
+    result += String.fromCharCode(decryptedCharCode)
+  }
+
+  return result
+}
+
+const decryptLegacyFormat = (encryptedText) => {
+  console.warn('检测到旧版本加密格式，建议重新保存数据')
+  const parts = encryptedText.split(':')
+  const base64Encoded = parts[0]
+  
+  const utf8Bytes = atob(base64Encoded)
+  const base64Decoded = decodeURIComponent(escape(utf8Bytes))
+
+  let key = BASE_SECRET + 'legacy_format'
+  for (let i = 0; i < 1000; i++) {
+    let hash = 0
+    for (let j = 0; j < key.length; j++) {
+      hash = ((hash << 5) - hash) + key.charCodeAt(j)
+      hash = hash & hash
+    }
+    key = key + String.fromCharCode(Math.abs(hash % 256))
+  }
+
+  let result = ''
+  const keyLength = key.length
+  for (let i = 0; i < base64Decoded.length; i++) {
+    const charCode = base64Decoded.charCodeAt(i)
+    const keyCharCode = key.charCodeAt(i % keyLength)
+    const decryptedCharCode = charCode ^ keyCharCode
+    result += String.fromCharCode(decryptedCharCode)
+  }
+
+  return result
+}
+
 export const isValidEncryptedData = (encryptedText) => {
   try {
     if (!encryptedText || typeof encryptedText !== 'string') {
@@ -212,19 +303,13 @@ export const isValidEncryptedData = (encryptedText) => {
     }
     
     const parts = encryptedText.split(':')
-    return parts.length === 4 || parts.length === 2
+    return parts.length === 5 || parts.length === 4 || parts.length === 2
   } catch (error) {
     console.error('验证加密数据失败:', error)
     return false
   }
 }
 
-/**
- * 生成随机密码（增强版）
- * @param {number} length - 密码长度
- * @param {object} options - 密码选项
- * @returns {string} - 生成的随机密码
- */
 export const generateRandomPassword = (length = 16, options = {}) => {
   const {
     includeUppercase = true,
@@ -247,7 +332,6 @@ export const generateRandomPassword = (length = 16, options = {}) => {
   let password = ''
   const array = new Uint32Array(length)
   
-  // 使用加密安全的随机数生成器
   if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
     try {
       window.crypto.getRandomValues(array)
@@ -258,7 +342,6 @@ export const generateRandomPassword = (length = 16, options = {}) => {
       }
     }
   } else {
-    // 降级方案
     for (let i = 0; i < length; i++) {
       array[i] = Math.floor(Math.random() * charset.length)
     }
@@ -271,7 +354,8 @@ export const generateRandomPassword = (length = 16, options = {}) => {
   return password
 }
 
-/**
- * 导出当前加密版本号
- */
+export const isWebCryptoAvailable = () => {
+  return typeof crypto !== 'undefined' && typeof crypto.subtle !== 'undefined'
+}
+
 export { ENCRYPTION_VERSION }
